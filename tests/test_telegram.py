@@ -26,6 +26,7 @@ class PersonalAccountTests(unittest.IsolatedAsyncioTestCase):
         self.environment = patch.dict(os.environ, {
             'TELEGRAM_API_ID': '1', 'TELEGRAM_API_HASH': 'test', 'TELEGRAM_SESSION_STRING': 'test',
             'TELEGRAM_CHAT_ID': '@test', 'TELEGRAM_EXPECTED_USER_ID': '123',
+            'TELEGRAM_STATE_KEY': 'a' * 64,
         })
         self.environment.start()
         self.addCleanup(self.environment.stop)

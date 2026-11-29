@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
+import json
 import os
 
 from telethon import TelegramClient, functions, types, utils
@@ -10,10 +12,19 @@ from telethon.sessions import StringSession
 from .core import PostError
 
 
+def state_digest(key, *parts):
+    payload = json.dumps(parts, separators=(',', ':'), ensure_ascii=False).encode()
+    return hmac.new(key, payload, hashlib.sha256).hexdigest()
+
+
+def destination_binding(key, account_id, chat_id):
+    return state_digest(key, 'destination-v2', account_id, chat_id)
+
+
 class Telegram:
     def __init__(self):
         required = ('TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'TELEGRAM_SESSION_STRING',
-                    'TELEGRAM_CHAT_ID', 'TELEGRAM_EXPECTED_USER_ID')
+                    'TELEGRAM_CHAT_ID', 'TELEGRAM_EXPECTED_USER_ID', 'TELEGRAM_STATE_KEY')
         if any(not os.environ.get(key) for key in required):
             raise PostError('Telegram delivery is enabled but its environment is incomplete. See docs/telegram-setup.md.')
         try:
@@ -21,6 +32,12 @@ class Telegram:
             api_id = int(os.environ['TELEGRAM_API_ID'])
         except ValueError:
             raise PostError('Telegram API ID and expected user ID must be integers.') from None
+        try:
+            self.state_key = bytes.fromhex(os.environ['TELEGRAM_STATE_KEY'])
+            if len(self.state_key) != 32:
+                raise ValueError
+        except ValueError:
+            raise PostError('TELEGRAM_STATE_KEY must contain 32 random bytes encoded as hex.') from None
         self.reference = os.environ['TELEGRAM_CHAT_ID']
         self.client = TelegramClient(StringSession(os.environ['TELEGRAM_SESSION_STRING']), api_id,
                                      os.environ['TELEGRAM_API_HASH'],
@@ -99,9 +116,11 @@ class Telegram:
 async def deliver(posts, store, sender, namespace, guard=None):
     if not posts:
         return []
-    destination = store.data['destinations'].setdefault(namespace, {
-        'chat_id': sender.chat_id, 'account_id': sender.account_id, 'posts': {}})
-    if (destination.get('chat_id'), destination.get('account_id')) != (sender.chat_id, sender.account_id):
+    binding = destination_binding(sender.state_key, sender.account_id, sender.chat_id)
+    destination = store.data['destinations'].setdefault(namespace, {'binding': binding, 'posts': {}})
+    if (set(destination) != {'binding', 'posts'} or
+            not isinstance(destination.get('binding'), str) or
+            not hmac.compare_digest(destination['binding'], binding)):
         raise PostError('The channel/account differs from recorded publication state; refusing to republish.')
     records = destination['posts']
     result = []
@@ -117,8 +136,7 @@ async def deliver(posts, store, sender, namespace, guard=None):
             continue
         if guard:
             guard()
-        random_id = int.from_bytes(hashlib.sha256(
-            f'{sender.chat_id}:{namespace}:{post.id}'.encode()).digest()[:8], 'big') & ((1 << 63) - 1)
+        random_id = int(state_digest(sender.state_key, 'send-v2', binding, namespace, post.id)[:16], 16) & ((1 << 63) - 1)
         records[post.id] = {'status': 'pending', 'sha256': post.digest,
                             'message_id': old['message_id'] if old else None, 'random_id': random_id}
         store.save()  # Persist intent before contacting Telegram.

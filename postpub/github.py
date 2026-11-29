@@ -79,9 +79,9 @@ class GitHubState:
                 raise PostError('The state branch exists but its registry is missing; restore it before publishing.')
             main = api.request('GET', 'git/ref/heads/main')
             api.request('POST', 'git/refs', {'ref': 'refs/heads/' + branch, 'sha': main['object']['sha']})
-            self.data = {'version': 1, 'destinations': {}}
+            self.data = {'version': 2, 'destinations': {}}
             self.save()
-        if self.data.get('version') != 1 or not isinstance(self.data.get('destinations'), dict):
+        if self.data.get('version') != 2 or not isinstance(self.data.get('destinations'), dict):
             raise PostError('Unsupported or corrupt publication state.')
 
     def _read(self):

@@ -34,7 +34,7 @@ class StateTests(unittest.TestCase):
     def test_registry_bootstrap_writes_only_to_state_branch(self):
         api = FakeAPI()
         state = GitHubState(api, 'telegram-state')
-        self.assertEqual(state.data, {'version': 1, 'destinations': {}})
+        self.assertEqual(state.data, {'version': 2, 'destinations': {}})
         writes = [call for call in api.calls if call[0] == 'PUT']
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0][2]['branch'], 'telegram-state')
@@ -46,11 +46,17 @@ class StateTests(unittest.TestCase):
         self.assertFalse(any(call[0] in {'PUT', 'POST'} for call in api.calls))
 
     def test_existing_registry_updates_with_optimistic_sha(self):
-        api = FakeAPI(document={'version': 1, 'destinations': {}})
+        api = FakeAPI(document={'version': 2, 'destinations': {}})
         state = GitHubState(api, 'telegram-state')
         state.save()
         self.assertEqual(api.calls[-1][2]['sha'], 'old-blob')
         self.assertEqual(state.sha, 'new-blob')
+
+    def test_legacy_registry_requires_explicit_private_migration(self):
+        api = FakeAPI(document={'version': 1, 'destinations': {}})
+        with self.assertRaises(PostError):
+            GitHubState(api, 'telegram-state')
+        self.assertFalse(any(call[0] in {'PUT', 'POST'} for call in api.calls))
 
 
 if __name__ == '__main__':

@@ -22,7 +22,6 @@ class VerifyTests(unittest.TestCase):
             main()
         self.assertEqual(json.loads(output.getvalue()), {
             'authorized': True, 'personal_account': True,
-            'account_id': 123, 'chat_id': -1001234567890,
             'delivery_attempted': False,
         })
         github.assert_not_called()

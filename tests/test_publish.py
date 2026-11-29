@@ -1,15 +1,16 @@
 import copy
+import json
 import unittest
 
 from postpub.core import PostError
 from postpub.github import GitHub, preview_context
-from postpub.publish import deliver
+from postpub.publish import deliver, destination_binding
 from test_core import post
 
 
 class Store:
     def __init__(self):
-        self.data = {'version': 1, 'destinations': {}}
+        self.data = {'version': 2, 'destinations': {}}
         self.saved = copy.deepcopy(self.data)
         self.saves = 0
         self.fail_on = None
@@ -24,6 +25,7 @@ class Store:
 class Sender:
     chat_id = -1001234567890
     account_id = 123
+    state_key = bytes.fromhex('a' * 64)
 
     def __init__(self, store):
         self.calls, self.store = [], store
@@ -78,6 +80,40 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PostError):
             await deliver([post()], store, sender, 'release')
         self.assertEqual(len(sender.calls), 1)
+
+    async def test_account_or_key_change_refuses_existing_destination(self):
+        for attribute, value in [('account_id', 999), ('state_key', b'b' * 32)]:
+            with self.subTest(attribute=attribute):
+                store = Store()
+                sender = Sender(store)
+                await deliver([post()], store, sender, 'release')
+                setattr(sender, attribute, value)
+                with self.assertRaises(PostError):
+                    await deliver([post()], store, sender, 'release')
+                self.assertEqual(len(sender.calls), 1)
+
+    async def test_public_state_contains_only_opaque_destination_binding(self):
+        store = Store()
+        sender = Sender(store)
+        await deliver([post()], store, sender, 'release')
+        destination = store.saved['destinations']['release']
+        self.assertEqual(set(destination), {'binding', 'posts'})
+        self.assertEqual(destination['binding'], destination_binding(sender.state_key, sender.account_id, sender.chat_id))
+        self.assertNotIn(str(sender.chat_id), json.dumps(store.saved))
+        other = Sender(Store())
+        other.state_key = b'b' * 32
+        await deliver([post()], other.store, other, 'release')
+        self.assertNotEqual(sender.calls[0][2], other.calls[0][2])
+
+    async def test_migrated_sent_record_needs_no_random_id_and_is_skipped(self):
+        store = Store()
+        sender = Sender(store)
+        first = post(status='published')
+        store.data['destinations']['release'] = {
+            'binding': destination_binding(sender.state_key, sender.account_id, sender.chat_id),
+            'posts': {first.id: {'status': 'sent', 'sha256': first.digest, 'message_id': 3}}}
+        self.assertEqual(await deliver([first], store, sender, 'release'), [(first.id, 'unchanged', 3)])
+        self.assertEqual((store.saves, sender.calls), (0, []))
 
     async def test_stale_guard_stops_before_intent_or_delivery(self):
         store = Store()
