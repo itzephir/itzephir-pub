@@ -18,6 +18,7 @@ def parser():
     root.add_argument('--root', type=Path, default=Path.cwd())
     sub = root.add_subparsers(dest='command', required=True)
     sub.add_parser('check')
+    sub.add_parser('verify', help='Check Telegram authorization, destination, and personal authorship without sending.')
     for name in ('build', 'publish'):
         command = sub.add_parser(name)
         command.add_argument('--target', choices=['preview', 'release'], required=True)
@@ -64,10 +65,20 @@ async def publish(args, posts, previous, config):
             print(f'{post_id}: {action} (message_id={message_id})')
 
 
+async def verify():
+    async with Telegram() as sender:
+        print(json.dumps({'authorized': True, 'personal_account': True,
+                          'account_id': sender.account_id, 'chat_id': sender.chat_id,
+                          'delivery_attempted': False}))
+
+
 def main():
     args = parser().parse_args()
     try:
         config = configuration(args.root)
+        if args.command == 'verify':
+            asyncio.run(verify())
+            return
         if args.command == 'preview-context':
             event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
             output = os.environ.get('GITHUB_OUTPUT')
