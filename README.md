@@ -1,6 +1,6 @@
 # itzephir-pub
 
-Посты для [@itzephir_pub](https://t.me/itzephir_pub) в Markdown: превью через PR, публикация из `main`.
+Посты для [@itzephirpub](https://t.me/itzephirpub) в Markdown: превью через PR, публикация из `main`.
 Тестовый канал — `itzephir_pub_nightly`.
 
 **Telegram пока выключен.** Репозиторий работает без Telegram-токенов и сессий:

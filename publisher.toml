@@ -1,4 +1,4 @@
 posts_dir = "posts"
 state_branch = "telegram-state"
-release_channel = "@itzephir_pub"
+release_channel = "@itzephirpub"
 preview_channel_title = "itzephir_pub_nightly"

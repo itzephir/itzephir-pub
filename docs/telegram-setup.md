@@ -5,7 +5,7 @@
 
 ## Каналы и аккаунт
 
-- Релизный канал: `@itzephir_pub`.
+- Релизный канал: `@itzephirpub`.
 - Nightly: приватный канал с названием `itzephir_pub_nightly`; название не означает
   существование публичного `@username`. Для него нужен числовой ID `-100…`.
 - Личный аккаунт должен иметь права администратора с возможностью публикации и
@@ -43,7 +43,7 @@ StringSession**, созданные локально для того же лич
 
 | Variable | Значение |
 | --- | --- |
-| `TELEGRAM_CHAT_ID` | `@itzephir_pub` в release, числовой ID приватного nightly в preview |
+| `TELEGRAM_CHAT_ID` | `@itzephirpub` в release, числовой ID приватного nightly в preview |
 | `TELEGRAM_EXPECTED_USER_ID` | Числовой ID твоего личного аккаунта, одинаковый в обоих environment |
 
 Доступ к environment можно ограничить веткой `main`: доверенная отправка превью
