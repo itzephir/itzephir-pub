@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
 import os
 
-from telethon import TelegramClient, functions, types, utils
+from telethon import TelegramClient, errors, functions, types, utils
 from telethon.sessions import StringSession
 
 from .core import PostError
@@ -19,6 +20,11 @@ def state_digest(key, *parts):
 
 def destination_binding(key, account_id, chat_id):
     return state_digest(key, 'destination-v2', account_id, chat_id)
+
+
+def request_ids(key, first, count):
+    return [first] + [int(state_digest(key, 'album-v1', first, index)[:16], 16) & ((1 << 63) - 1)
+                      for index in range(1, max(1, count))]
 
 
 class Telegram:
@@ -86,14 +92,38 @@ class Telegram:
     async def __aexit__(self, *args):
         await self.client.disconnect()
 
+    async def upload_photo(self, photo):
+        stream = io.BytesIO(photo.data)
+        stream.name = f'{photo.digest}.{photo.extension}'
+        uploaded = await self.client.upload_file(stream)
+        return types.InputMediaUploadedPhoto(file=uploaded)
+
     async def send(self, post, random_id):
-        result = await self.client(functions.messages.SendMessageRequest(
-            peer=self.channel, message=post.text, entities=list(post.entities),
-            random_id=random_id, send_as=types.InputPeerSelf()))
+        ids = request_ids(self.state_key, random_id, len(post.photos))
+        if len(post.photos) > 1:
+            media = []
+            for index, photo in enumerate(post.photos):
+                uploaded = await self.upload_photo(photo)
+                stored = await self.client(functions.messages.UploadMediaRequest(peer=self.channel, media=uploaded))
+                media.append(types.InputSingleMedia(media=types.InputMediaPhoto(id=utils.get_input_photo(stored.photo)),
+                    message=post.text if index == 0 else '', random_id=ids[index],
+                    entities=list(post.entities) if index == 0 else []))
+            request = functions.messages.SendMultiMediaRequest(peer=self.channel,
+                multi_media=media, send_as=types.InputPeerSelf())
+        elif post.photos:
+            request = functions.messages.SendMediaRequest(peer=self.channel, message=post.text,
+                entities=list(post.entities), media=await self.upload_photo(post.photos[0]),
+                random_id=random_id, send_as=types.InputPeerSelf())
+        else:
+            request = functions.messages.SendMessageRequest(peer=self.channel, message=post.text,
+                entities=list(post.entities), random_id=random_id, send_as=types.InputPeerSelf())
+        result = await self.client(request)
         updates = getattr(result, 'updates', [])
-        for update in updates:
-            if isinstance(update, types.UpdateMessageID) and update.random_id == random_id:
-                return update.id
+        mapping = {update.random_id: update.id for update in updates if isinstance(update, types.UpdateMessageID)}
+        if all(value in mapping for value in ids):
+            return [mapping[value] for value in ids] if len(ids) > 1 else mapping[random_id]
+        if len(ids) > 1:
+            raise PostError('Telegram accepted an album without returning every message ID; inspect it before recovery.')
         candidates = [update.message for update in updates
                       if isinstance(update, types.UpdateNewChannelMessage)
                       and utils.get_peer_id(update.message.peer_id) == self.chat_id
@@ -104,13 +134,29 @@ class Telegram:
             return candidates[0].id
         raise PostError('Telegram accepted a send without returning its message ID; inspect the channel before recovery.')
 
-    async def edit(self, post, message_id):
-        previous = await self.client.get_messages(self.channel, ids=message_id)
-        if previous is None or not previous.from_id or utils.get_peer_id(previous.from_id) != self.account_id:
-            raise PostError('The existing message is missing or was not authored by the configured personal account.')
-        await self.client.edit_message(self.channel, message_id, post.text,
-                                       formatting_entities=list(post.entities), parse_mode=None)
-        return message_id
+    async def edit(self, post, message_id, message_ids=None):
+        ids = message_ids or [message_id]
+        if len(ids) != max(1, len(post.photos)):
+            raise PostError('Changing an album size requires a separate publication; existing messages were kept.')
+        previous_messages = []
+        for current in ids:
+            previous = await self.client.get_messages(self.channel, ids=current)
+            if previous is None or not previous.from_id or utils.get_peer_id(previous.from_id) != self.account_id:
+                raise PostError('An existing message is missing or was not authored by the configured personal account.')
+            previous_messages.append(previous)
+        if not post.photos and any(isinstance(getattr(previous, 'media', None), types.MessageMediaPhoto)
+                                   for previous in previous_messages):
+            raise PostError('Removing a published photo requires a separate publication; the existing photo was kept.')
+        for index, current in enumerate(ids):
+            media = await self.upload_photo(post.photos[index]) if post.photos else None
+            request = functions.messages.EditMessageRequest(peer=self.channel, id=current,
+                message=post.text if index == 0 else '', media=media,
+                entities=list(post.entities) if index == 0 else [])
+            try:
+                await self.client(request)
+            except errors.MessageNotModifiedError:
+                pass
+        return ids if len(ids) > 1 else message_id
 
 
 async def deliver(posts, store, sender, namespace, guard=None):
@@ -131,22 +177,40 @@ async def deliver(posts, store, sender, namespace, guard=None):
         if old and (old.get('status') != 'sent' or not isinstance(old.get('message_id'), int)
                     or old['message_id'] < 1 or not isinstance(old.get('sha256'), str)):
             raise PostError(f'{post.id}: the stored publication record is corrupt.')
+        old_ids = old.get('message_ids', [old['message_id']]) if old else []
+        old_count = old.get('photo_count', 0) if old else 0
+        if old and (not isinstance(old_count, int) or not 0 <= old_count <= 10
+                    or not isinstance(old_ids, list) or len(old_ids) != max(1, old_count)
+                    or any(not isinstance(value, int) or value < 1 for value in old_ids)
+                    or len(set(old_ids)) != len(old_ids) or old_ids[0] != old['message_id']):
+            raise PostError(f'{post.id}: the stored photo/message bindings are corrupt.')
         if old and old['sha256'] == post.digest:
             result.append((post.id, 'unchanged', old['message_id']))
             continue
+        if old and old_count != len(post.photos) and not (old_count == 0 and len(post.photos) == 1):
+            raise PostError(f'{post.id}: removing photos or changing album size requires a separate publication; existing messages were kept.')
         if guard:
             guard()
         random_id = int(state_digest(sender.state_key, 'send-v2', binding, namespace, post.id)[:16], 16) & ((1 << 63) - 1)
         records[post.id] = {'status': 'pending', 'sha256': post.digest,
-                            'message_id': old['message_id'] if old else None, 'random_id': random_id}
+                            'message_id': old['message_id'] if old else None, 'message_ids': old_ids,
+                            'photo_count': len(post.photos), 'random_id': random_id,
+                            'random_ids': request_ids(sender.state_key, random_id, len(post.photos))}
         store.save()  # Persist intent before contacting Telegram.
         if old:
-            message_id = await sender.edit(post, old['message_id'])
+            options = {'message_ids': old_ids} if len(old_ids) > 1 else {}
+            delivered = await sender.edit(post, old['message_id'], **options)
             action = 'edited'
         else:
-            message_id = await sender.send(post, random_id)
+            delivered = await sender.send(post, random_id)
             action = 'published'
-        records[post.id].update(status='sent', message_id=message_id)
+        message_ids = [delivered] if isinstance(delivered, int) else delivered
+        if (not isinstance(message_ids, list) or len(message_ids) != max(1, len(post.photos))
+                or any(not isinstance(value, int) or value < 1 for value in message_ids)
+                or len(set(message_ids)) != len(message_ids)):
+            raise PostError('Telegram did not return a complete, valid message binding; inspect the destination before recovery.')
+        message_id = message_ids[0]
+        records[post.id].update(status='sent', message_id=message_id, message_ids=message_ids)
         store.save()
         result.append((post.id, action, message_id))
     return result

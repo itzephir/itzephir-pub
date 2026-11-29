@@ -1,4 +1,5 @@
 import copy
+from dataclasses import replace
 import json
 import unittest
 
@@ -6,6 +7,7 @@ from postpub.core import PostError
 from postpub.github import GitHub, preview_context
 from postpub.publish import deliver, destination_binding
 from test_core import post
+from test_media import photo
 
 
 class Store:
@@ -42,6 +44,60 @@ class Sender:
 
 
 class DeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_album_saves_all_ids_skips_repeated_send_and_edits_same_messages(self):
+        class AlbumSender(Sender):
+            async def send(self, candidate, random_id):
+                await super().send(candidate, random_id)
+                return [100, 101]
+
+            async def edit(self, candidate, message_id, message_ids=None):
+                self.calls.append(('edit', candidate.id, message_ids))
+                return message_ids
+
+        store = Store()
+        sender = AlbumSender(store)
+        first = replace(post(), photos=(photo(), photo('blue')))
+        await deliver([first], store, sender, 'release')
+        saved = store.saved['destinations']['release']['posts'][first.id]
+        self.assertEqual(saved['message_ids'], [100, 101])
+        self.assertEqual(saved['photo_count'], 2)
+        self.assertEqual(len(set(saved['random_ids'])), 2)
+        await deliver([first], store, sender, 'release')
+        await deliver([replace(first, photos=(photo('green'), photo('blue')))], store, sender, 'release')
+        self.assertEqual([call[0] for call in sender.calls], ['send', 'edit'])
+        self.assertEqual(sender.calls[1][2], [100, 101])
+
+    async def test_incomplete_album_receipt_stays_pending_without_retry(self):
+        store = Store()
+        sender = Sender(store)  # Simulates receiving just one ID for a two-photo album.
+        candidate = replace(post(), photos=(photo(), photo('blue')))
+        with self.assertRaises(PostError):
+            await deliver([candidate], store, sender, 'release')
+        self.assertEqual(store.saved['destinations']['release']['posts'][candidate.id]['status'], 'pending')
+        store.data = copy.deepcopy(store.saved)
+        with self.assertRaises(PostError):
+            await deliver([candidate], store, sender, 'release')
+        self.assertEqual(len(sender.calls), 1)
+
+    async def test_photo_removal_is_refused_before_an_intent_write(self):
+        store = Store()
+        sender = Sender(store)
+        await deliver([replace(post(), photos=(photo(),))], store, sender, 'release')
+        saves = store.saves
+        with self.assertRaises(PostError):
+            await deliver([post()], store, sender, 'release')
+        self.assertEqual(store.saves, saves)
+        self.assertEqual(len(sender.calls), 1)
+
+    async def test_text_can_become_a_single_photo_with_the_same_message_id(self):
+        store = Store()
+        sender = Sender(store)
+        await deliver([post()], store, sender, 'release')
+        await deliver([replace(post(), photos=(photo(),))], store, sender, 'release')
+        self.assertEqual([call[0] for call in sender.calls], ['send', 'edit'])
+        record = store.saved['destinations']['release']['posts']['hello']
+        self.assertEqual((record['message_ids'], record['photo_count']), ([100], 1))
+
     async def test_repeated_runs_skip_and_edits_reuse_message_id(self):
         store = Store()
         sender = Sender(store)

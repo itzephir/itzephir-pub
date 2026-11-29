@@ -10,13 +10,11 @@ import subprocess
 import tomllib
 from urllib.parse import urlsplit
 
-from markdown_it import MarkdownIt
-from telethon.extensions import html as telegram_html
 import yaml
 
-
-class PostError(ValueError):
-    pass
+from .errors import PostError
+from .markdown import parser, parse_entities
+from .media import load_photo
 
 
 class UniqueKeysLoader(yaml.SafeLoader):
@@ -45,15 +43,20 @@ class Post:
     html: str
     text: str
     entities: tuple
+    photos: tuple = ()
 
     @property
     def digest(self):
         body = {'text': self.text, 'entities': [e.to_dict() for e in self.entities]}
+        if self.photos:
+            body['photos'] = [photo.digest for photo in self.photos]
         return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     @property
     def source_digest(self):
-        return hashlib.sha256((self.status + '\n' + self.markdown).encode()).hexdigest()
+        source = self.status + '\n' + self.markdown
+        source += ''.join('\nphoto:' + photo.digest for photo in self.photos)
+        return hashlib.sha256(source.encode()).hexdigest()
 
 
 def configuration(root: Path):
@@ -66,29 +69,41 @@ def configuration(root: Path):
     return config
 
 
-def render(markdown: str):
-    parser = MarkdownIt('commonmark', {'html': False}).enable('strikethrough')
-    tokens = parser.parse(markdown)
+def render(markdown: str, photos=None):
+    photos = photos if photos is not None else []
+    md = parser()
+    tokens = md.parse(markdown)
     output, lists = [], []
     quote_depth = 0
+    photo_paragraph = False
+    top_level_paragraph = False
     for token in tokens:
         kind = token.type
         if kind == 'inline':
+            images = [child for child in token.children or [] if child.type == 'image']
+            if images:
+                if not top_level_paragraph or token.level != 1 or any(child.type not in {'image', 'softbreak', 'hardbreak'}
+                        and not (child.type == 'text' and not child.content.strip()) for child in token.children):
+                    raise PostError('Put photos in separate top-level paragraphs, outside quotes, headings and lists.')
+                photos.extend((image.attrGet('src'), image.content) for image in images)
+                photo_paragraph = True
+                continue
             for child in token.children or []:
-                if child.type == 'image':
-                    raise PostError('Inline images are not supported yet; use a text link.')
                 if child.type == 'link_open':
                     url = child.attrGet('href') or ''
                     if urlsplit(url).scheme not in {'http', 'https', 'tg', 'mailto'}:
                         raise PostError('Links must be absolute http, https, tg, or mailto URLs.')
-            output.append(parser.renderer.renderInline(token.children or [], parser.options, {}))
+            output.append(md.renderer.renderInline(token.children or [], md.options, {}))
         elif kind in {'heading_open', 'heading_close'}:
             output.append('<b>' if kind == 'heading_open' else '</b>\n\n')
         elif kind == 'paragraph_close':
-            if not token.hidden:
+            top_level_paragraph = False
+            if photo_paragraph:
+                photo_paragraph = False
+            elif not token.hidden:
                 output.append('\n\n')
         elif kind == 'paragraph_open':
-            pass
+            top_level_paragraph = token.level == 0
         elif kind in {'bullet_list_open', 'ordered_list_open'}:
             if lists and output and not output[-1].endswith('\n'):
                 output.append('\n')
@@ -114,24 +129,29 @@ def render(markdown: str):
             if quote_depth:
                 raise PostError('Nested blockquotes are not supported by ordinary Telegram messages.')
             quote_depth += 1
-            output.append('<blockquote>')
+            output.append('<blockquote expandable>' if token.attrGet('expandable') is not None else '<blockquote>')
         elif kind == 'blockquote_close':
             quote_depth -= 1
+            if output:
+                output[-1] = output[-1].rstrip('\n')
             output.append('</blockquote>\n\n')
         elif kind == 'hr':
             output.append('———\n\n')
         else:
             raise PostError(f'Unsupported Markdown block: {kind}.')
     rendered = ''.join(output).strip()
-    text, entities = telegram_html.parse(rendered)
-    if not text.strip():
+    text, entities = parse_entities(rendered)
+    if not text.strip() and not photos:
         raise PostError('The post body must not be empty.')
-    if len(text) > 4096:
-        raise PostError(f'The rendered post is {len(text)} characters; the limit is 4096.')
+    if len(photos) > 10:
+        raise PostError('A post can contain at most 10 photos.')
+    limit = 1024 if photos else 4096
+    if len(text.encode('utf-16-le')) // 2 > limit:
+        raise PostError(f'The rendered text exceeds the {limit} UTF-16-unit limit' + (' for photo captions.' if photos else '.'))
     return rendered, text, tuple(entities)
 
 
-def parse_post(path: str, source: str):
+def parse_post(path: str, source: str, root=None, ref=None):
     if len(source.encode()) > 64 * 1024:
         raise PostError('Post source exceeds 64 KiB.')
     normalized = source.replace('\r\n', '\n')
@@ -149,8 +169,10 @@ def parse_post(path: str, source: str):
     if not isinstance(meta['status'], str) or meta['status'] not in {'draft', 'published'}:
         raise PostError('status must be draft or published.')
     markdown = match[2].strip() + '\n'
-    rendered, text, entities = render(markdown)
-    return Post(meta['id'], meta['status'], path, markdown, rendered, text, entities)
+    references = []
+    rendered, text, entities = render(markdown, references)
+    photos = tuple(load_photo(root, ref, path, reference, alt) for reference, alt in references)
+    return Post(meta['id'], meta['status'], path, markdown, rendered, text, entities, photos)
 
 
 def git(root: Path, *args):
@@ -165,6 +187,7 @@ def commit_sha(root: Path, ref: str):
 def load_posts(root: Path, ref: str | None = None):
     configuration(root)
     sources = []
+    sha = None
     if ref:
         sha = commit_sha(root, ref)
         for entry in git(root, 'ls-tree', '-rz', sha, '--', 'posts/').split(b'\0'):
@@ -186,7 +209,7 @@ def load_posts(root: Path, ref: str | None = None):
     result = {}
     for path, source in sources:
         try:
-            post = parse_post(path, source)
+            post = parse_post(path, source, root, sha)
         except PostError as error:
             raise PostError(f'{path}: {error}') from error
         if post.id in result:
@@ -217,9 +240,17 @@ def build_bundle(posts, output: Path, target: str, previous=None):
     for post in sorted(selected, key=lambda p: p.path):
         (output / f'{post.id}.telegram.html').write_text(post.html + '\n')
         (output / f'{post.id}.txt').write_text(post.text + '\n')
+        photos = []
+        for photo in post.photos:
+            media_path = f'media/{photo.digest}.{photo.extension}'
+            (output / 'media').mkdir(exist_ok=True)
+            (output / media_path).write_bytes(photo.data)
+            photos.append({'path': media_path, 'sha256': photo.digest, 'alt': photo.alt})
         manifest['posts'].append({'id': post.id, 'path': post.path, 'status': post.status,
-                                  'sha256': post.digest, 'characters': len(post.text)})
-        summary += [f'## {post.id} ({post.status})', '', post.markdown, '---', '']
+                                  'sha256': post.digest, 'characters': len(post.text), 'photos': photos})
+        summary += [f'## {post.id} ({post.status})', '']
+        summary += [f'![Photo {i + 1}]({photo["path"]})' for i, photo in enumerate(photos)]
+        summary += ['', post.html, '---', '']
     if not selected:
         summary += ['No posts selected.', '']
     if manifest['removed_ids']:
