@@ -1,6 +1,6 @@
 ---
 id: telegram-actions-test
-status: draft
+status: published
 ---
 
 тест
