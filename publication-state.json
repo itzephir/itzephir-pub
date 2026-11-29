@@ -1,25 +1,9 @@
 {
   "version": 2,
   "destinations": {
-    "pr-2": {
-      "binding": "57038130dfa956e77e8772eaf38381f2c330f153d5b9bc6d23d4d6c2137d1a2a",
-      "posts": {
-        "telegram-actions-test": {
-          "status": "sent",
-          "sha256": "f20613fd94b764fa0140e072ff1a0f70b65e8f2b5ac92dee3116b02e107b9df0",
-          "message_id": 3
-        }
-      }
-    },
     "release": {
       "binding": "a327034cafba830e8034c1b1034797493c581e8bc55461b5830a90849cce1825",
-      "posts": {
-        "telegram-actions-test": {
-          "status": "sent",
-          "sha256": "f20613fd94b764fa0140e072ff1a0f70b65e8f2b5ac92dee3116b02e107b9df0",
-          "message_id": 3
-        }
-      }
+      "posts": {}
     }
   }
 }
