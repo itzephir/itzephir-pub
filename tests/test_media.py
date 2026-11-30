@@ -84,6 +84,32 @@ class PhotoSourceTests(unittest.TestCase):
         self.assertEqual(value.text, '')
         self.assertEqual(len(value.photos), 1)
 
+    def test_leading_slash_uses_media_and_relative_path_uses_post_directory(self):
+        (self.root / 'posts/photo.png').write_bytes(photo('blue').data)
+        for reference, expected_path, expected_data in (
+                ('/photo.png', 'media/photo.png', photo().data),
+                ('photo.png', 'posts/photo.png', photo('blue').data),
+                ('../media/photo.png', 'media/photo.png', photo().data)):
+            with self.subTest(reference=reference):
+                value = parse_post('posts/photos.md', self.source.replace('../media/photo.png', reference), self.root)
+                self.assertEqual(value.photos[0].path, expected_path)
+                self.assertEqual(value.photos[0].data, expected_data)
+
+    def test_nested_post_resolves_each_photo_path_from_its_own_base(self):
+        folder = self.root / 'posts/series/images'
+        folder.mkdir(parents=True)
+        (folder / 'photo.png').write_bytes(photo('blue').data)
+        source = self.source.replace('../media/photo.png', 'images/photo.png') + '\n\n![Общее фото](/photo.png)'
+        (self.root / 'posts/series/entry.md').write_text(source.replace('id: photos', 'id: nested'))
+        self.git('init', '-b', 'main')
+        self.git('add', '.')
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'nested photos')
+        (folder / 'photo.png').write_bytes(b'not an image')
+        (self.root / 'media/photo.png').write_bytes(b'not an image')
+        value = load_posts(self.root, 'HEAD')['nested']
+        self.assertEqual([item.path for item in value.photos], ['posts/series/images/photo.png', 'media/photo.png'])
+        self.assertEqual([item.data for item in value.photos], [photo('blue').data, photo().data])
+
     def test_changing_only_image_bytes_selects_preview_and_changes_delivery_digest(self):
         before = load_posts(self.root)
         (self.root / 'media/photo.png').write_bytes(photo('blue').data)
@@ -111,9 +137,10 @@ class PhotoSourceTests(unittest.TestCase):
         with self.assertRaises(PostError):
             load_posts(self.root, 'HEAD')
 
-    def test_external_and_outside_media_paths_are_rejected(self):
+    def test_external_and_escaping_photo_paths_are_rejected(self):
         for reference in ('https://example.com/photo.png', '../../secret.png', '../.env',
-                          '../.git/config', '/media/photo.png', '../media/photo.png?x=1'):
+                          '../.git/photo.png', '/../secret.png', '/%2e%2e/secret.png',
+                          '%2e%2e/%2e%2e/secret.png', '//example.com/photo.png', '../media/photo.png?x=1'):
             with self.subTest(reference=reference), self.assertRaises(PostError):
                 photo_path('posts/photos.md', reference)
 

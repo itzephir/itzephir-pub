@@ -28,14 +28,21 @@ class Photo:
 
 def photo_path(post_path, reference):
     url = urlsplit(reference)
-    if url.scheme or url.netloc or url.query or url.fragment or reference.startswith('/') or '\\' in reference:
-        raise PostError('Photos must use relative paths to files in media/, not URLs.')
+    if url.scheme or url.netloc or url.query or url.fragment or '\\' in reference:
+        raise PostError('Photos must use repository file paths, not URLs.')
     decoded = unquote(reference)
     if '\\' in decoded or '\x00' in decoded:
         raise PostError('Invalid photo path.')
-    path = posixpath.normpath(posixpath.join(posixpath.dirname(post_path), decoded))
-    if not path.startswith('media/') or PurePosixPath(path).suffix.lower() not in {'.jpg', '.jpeg', '.png'}:
-        raise PostError('Photos must be JPEG or PNG files inside media/.')
+    if decoded.startswith('/'):
+        path = posixpath.normpath(posixpath.join('media', decoded.lstrip('/')))
+        if not path.startswith('media/'):
+            raise PostError('A photo path starting with / must stay inside media/.')
+    else:
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(post_path), decoded))
+    if path.startswith(('/', '../')) or path == '..' or '.git' in PurePosixPath(path).parts:
+        raise PostError('Photo paths must stay inside the repository, outside Git metadata.')
+    if PurePosixPath(path).suffix.lower() not in {'.jpg', '.jpeg', '.png'}:
+        raise PostError('Photos must be JPEG or PNG files.')
     return path
 
 
