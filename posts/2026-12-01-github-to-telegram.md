@@ -1,6 +1,6 @@
 ---
 id: github-to-telegram
-status: draft
+status: published
 ---
 
 ![GitHub → Telegram](/github-to-telegram.png)
