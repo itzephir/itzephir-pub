@@ -5,10 +5,12 @@
       "binding": "a327034cafba830e8034c1b1034797493c581e8bc55461b5830a90849cce1825",
       "posts": {
         "github-to-telegram": {
-          "status": "pending",
+          "status": "sent",
           "sha256": "8a28eead6d89010b08af849b89d59f7bec52c341d78f9bfb474c6e67fdf37404",
-          "message_id": null,
-          "message_ids": [],
+          "message_id": 5,
+          "message_ids": [
+            5
+          ],
           "photo_count": 1,
           "random_id": 1860711503226515565,
           "random_ids": [
