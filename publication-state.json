@@ -18,10 +18,12 @@
           ]
         },
         "sdd-openspec": {
-          "status": "pending",
+          "status": "sent",
           "sha256": "8ceba8c86d48c61ca40ed469d5cbf7d30690973b6cb21978099d632e273a2e39",
-          "message_id": null,
-          "message_ids": [],
+          "message_id": 6,
+          "message_ids": [
+            6
+          ],
           "photo_count": 1,
           "random_id": 6926040948488869191,
           "random_ids": [
