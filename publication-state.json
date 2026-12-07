@@ -16,6 +16,17 @@
           "random_ids": [
             1860711503226515565
           ]
+        },
+        "sdd-openspec": {
+          "status": "pending",
+          "sha256": "8ceba8c86d48c61ca40ed469d5cbf7d30690973b6cb21978099d632e273a2e39",
+          "message_id": null,
+          "message_ids": [],
+          "photo_count": 1,
+          "random_id": 6926040948488869191,
+          "random_ids": [
+            6926040948488869191
+          ]
         }
       }
     },
