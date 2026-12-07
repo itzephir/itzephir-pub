@@ -3,7 +3,7 @@ id: sdd-openspec
 status: draft
 ---
 
-![SDD: от любви до ненависти. Спека и код.](/sdd-openspec.png)
+![Спека и код: как должно работать и как работает.](/sdd-openspec.png)
 
 # SDD: от любви до ненависти
 
