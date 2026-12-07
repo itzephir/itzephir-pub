@@ -36,6 +36,22 @@
           ]
         }
       }
+    },
+    "pr-5": {
+      "binding": "57038130dfa956e77e8772eaf38381f2c330f153d5b9bc6d23d4d6c2137d1a2a",
+      "posts": {
+        "sdd-openspec": {
+          "status": "pending",
+          "sha256": "79912d00029de660fcd211c0cd5f9042dc9f6d8ddb355f4e5adaeca121fc74ae",
+          "message_id": null,
+          "message_ids": [],
+          "photo_count": 1,
+          "random_id": 6052033652313635860,
+          "random_ids": [
+            6052033652313635860
+          ]
+        }
+      }
     }
   }
 }
