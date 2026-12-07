@@ -41,8 +41,8 @@
       "binding": "57038130dfa956e77e8772eaf38381f2c330f153d5b9bc6d23d4d6c2137d1a2a",
       "posts": {
         "sdd-openspec": {
-          "status": "sent",
-          "sha256": "72ed0742c40ad323214200f0d6c944bf47eabd8423c141f42d4c725b5ba8dcf1",
+          "status": "pending",
+          "sha256": "cad0f47f2e810b348b4fbb0739267acca3cc53d7a3ee50ab42634efc179a5634",
           "message_id": 5,
           "message_ids": [
             5
