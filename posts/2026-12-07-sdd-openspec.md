@@ -1,6 +1,6 @@
 ---
 id: sdd-openspec
-status: draft
+status: published
 ---
 
 ![Спека и код: как должно работать и как работает.](/sdd-openspec.png)
