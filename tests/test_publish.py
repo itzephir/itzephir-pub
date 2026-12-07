@@ -32,6 +32,9 @@ class Sender:
     def __init__(self, store):
         self.calls, self.store = [], store
 
+    def validate(self, candidate):
+        pass
+
     async def send(self, candidate, random_id):
         records = self.store.saved['destinations']['release']['posts']
         assert records[candidate.id]['status'] == 'pending'
@@ -44,6 +47,17 @@ class Sender:
 
 
 class DeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_caption_is_refused_before_an_intent_write(self):
+        store = Store()
+        sender = Sender(store)
+        def validate(candidate):
+            raise PostError('Caption exceeds the current account limit')
+        sender.validate = validate
+        with self.assertRaises(PostError):
+            await deliver([replace(post(), photos=(photo(),))], store, sender, 'release')
+        self.assertEqual((store.saves, sender.calls), (0, []))
+        self.assertEqual(store.saved['destinations'], {})
+
     async def test_album_saves_all_ids_skips_repeated_send_and_edits_same_messages(self):
         class AlbumSender(Sender):
             async def send(self, candidate, random_id):

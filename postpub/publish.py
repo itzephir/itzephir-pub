@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import os
 
 from telethon import TelegramClient, errors, functions, types, utils
@@ -25,6 +26,19 @@ def destination_binding(key, account_id, chat_id):
 def request_ids(key, first, count):
     return [first] + [int(state_digest(key, 'album-v1', first, index)[:16], 16) & ((1 << 63) - 1)
                       for index in range(1, max(1, count))]
+
+
+def caption_limit(app_config, premium):
+    """Use the account tier's server limit; unknown values keep the basic cap."""
+    key = 'caption_length_limit_premium' if premium else 'caption_length_limit_default'
+    if isinstance(app_config, types.help.AppConfig) and isinstance(app_config.config, types.JsonObject):
+        for item in app_config.config.value:
+            value = item.value
+            if (item.key == key and isinstance(value, types.JsonNumber)
+                    and math.isfinite(value.value) and value.value > 0
+                    and value.value == int(value.value)):
+                return min(int(value.value), 4096)
+    return 1024
 
 
 class Telegram:
@@ -59,6 +73,7 @@ class Telegram:
             if me.bot or me.id != self.expected_user_id:
                 raise PostError('The session must belong to the configured personal Telegram account.')
             self.account_id = me.id
+            self.premium = bool(getattr(me, 'premium', False))
             reference = int(self.reference) if self.reference.lstrip('-').isdigit() else self.reference
             try:
                 channel = await self.client.get_entity(reference)
@@ -84,6 +99,8 @@ class Telegram:
             permissions = await self.client.get_permissions(channel, me)
             if not (permissions.is_creator or permissions.is_admin):
                 raise PostError('The personal account must be an administrator of the destination.')
+            app_config = await self.client(functions.help.GetAppConfigRequest(hash=0))
+            self.caption_limit = caption_limit(app_config, self.premium)
             return self
         except BaseException:
             await self.client.disconnect()
@@ -92,6 +109,11 @@ class Telegram:
     async def __aexit__(self, *args):
         await self.client.disconnect()
 
+    def validate(self, post):
+        if post.photos and len(post.text) > self.caption_limit:
+            raise PostError(f'{post.id}: the photo caption exceeds this account\'s current '
+                            f'{self.caption_limit}-character limit. Shorten it or verify Telegram Premium.')
+
     async def upload_photo(self, photo):
         stream = io.BytesIO(photo.data)
         stream.name = f'{photo.digest}.{photo.extension}'
@@ -99,6 +121,7 @@ class Telegram:
         return types.InputMediaUploadedPhoto(file=uploaded)
 
     async def send(self, post, random_id):
+        self.validate(post)
         ids = request_ids(self.state_key, random_id, len(post.photos))
         if len(post.photos) > 1:
             media = []
@@ -135,6 +158,7 @@ class Telegram:
         raise PostError('Telegram accepted a send without returning its message ID; inspect the channel before recovery.')
 
     async def edit(self, post, message_id, message_ids=None):
+        self.validate(post)
         ids = message_ids or [message_id]
         if len(ids) != max(1, len(post.photos)):
             raise PostError('Changing an album size requires a separate publication; existing messages were kept.')
@@ -189,6 +213,7 @@ async def deliver(posts, store, sender, namespace, guard=None):
             continue
         if old and old_count != len(post.photos) and not (old_count == 0 and len(post.photos) == 1):
             raise PostError(f'{post.id}: removing photos or changing album size requires a separate publication; existing messages were kept.')
+        sender.validate(post)
         if guard:
             guard()
         random_id = int(state_digest(sender.state_key, 'send-v2', binding, namespace, post.id)[:16], 16) & ((1 << 63) - 1)
