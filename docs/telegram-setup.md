@@ -70,8 +70,10 @@ gh workflow run telegram-verify.yml --ref main -f environment=telegram-release
 ```
 
 Успешный результат содержит `authorized: true`, `personal_account: true` и
-`delivery_attempted: false`. Значения секретов в вывод не попадают. Проверка
-работает и при выключенных переключателях доставки.
+`delivery_attempted: false`. Поля `premium` и `caption_limit` показывают статус
+подписки и доступный издателю лимит подписи на момент проверки (не выше 4096).
+Значения секретов в вывод не попадают. Проверка работает и при выключенных
+переключателях доставки.
 
 ## Включение
 

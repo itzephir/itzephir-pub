@@ -8,14 +8,23 @@ from unittest.mock import AsyncMock, patch
 from telethon import errors, functions, types
 
 from postpub.core import PostError
-from postpub.publish import Telegram
+from postpub.publish import Telegram, caption_limit, deliver
 from test_core import post
 from test_media import photo
+from test_publish import Store
+
+
+def app_config(default=1024, premium=4096):
+    return types.help.AppConfig(hash=0, config=types.JsonObject(value=[
+        types.JsonObjectValue(key='caption_length_limit_default', value=types.JsonNumber(default)),
+        types.JsonObjectValue(key='caption_length_limit_premium', value=types.JsonNumber(premium)),
+    ]))
 
 
 class PersonalAccountTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.me = SimpleNamespace(id=123, bot=False)
+        self.me = SimpleNamespace(id=123, bot=False, premium=False)
+        self.app_config = app_config()
         self.channel = types.Channel(id=456, title='test', photo=types.ChatPhotoEmpty(),
                                      date=datetime.now(timezone.utc), broadcast=True,
                                      signatures=True, signature_profiles=True)
@@ -25,6 +34,11 @@ class PersonalAccountTests(unittest.IsolatedAsyncioTestCase):
         self.client.get_entity.return_value = self.channel
         self.client.get_permissions.return_value = SimpleNamespace(is_creator=True, is_admin=True)
         self.client.return_value = SimpleNamespace(peers=[SimpleNamespace(peer=types.PeerUser(123))])
+        async def rpc(request):
+            if isinstance(request, functions.help.GetAppConfigRequest):
+                return self.app_config
+            return self.client.return_value
+        self.client.side_effect = rpc
         self.environment = patch.dict(os.environ, {
             'TELEGRAM_API_ID': '1', 'TELEGRAM_API_HASH': 'test', 'TELEGRAM_SESSION_STRING': 'test',
             'TELEGRAM_CHAT_ID': '@test', 'TELEGRAM_EXPECTED_USER_ID': '123',
@@ -72,6 +86,41 @@ class PersonalAccountTests(unittest.IsolatedAsyncioTestCase):
             request = self.client.await_args.args[0]
             self.assertIsInstance(request.send_as, types.InputPeerSelf)
             self.assertEqual(request.random_id, 42)
+
+    async def test_premium_caption_can_be_sent_and_edited_at_the_live_limit(self):
+        self.me.premium = True
+        async with Telegram() as sender:
+            self.assertEqual(sender.caption_limit, 4096)
+            candidate = replace(post('я' * 4096), photos=(photo(),))
+            self.client.upload_file.return_value = types.InputFile(id=1, parts=1, name='photo.png', md5_checksum='0' * 32)
+            self.client.return_value = SimpleNamespace(updates=[types.UpdateMessageID(id=55, random_id=42)])
+            self.assertEqual(await sender.send(candidate, 42), 55)
+            self.assertEqual(self.client.await_args.args[0].message, candidate.text)
+            self.client.get_messages.return_value = SimpleNamespace(from_id=types.PeerUser(123), photo=True)
+            self.assertEqual(await sender.edit(candidate, 55), 55)
+            self.assertIsInstance(self.client.await_args.args[0], functions.messages.EditMessageRequest)
+            self.assertEqual(self.client.await_args.args[0].message, candidate.text)
+
+    async def test_account_tier_and_live_limit_are_checked_before_state_or_uploads(self):
+        for premium, server_limit in ((False, 4096), (True, 2048)):
+            with self.subTest(premium=premium, server_limit=server_limit):
+                self.me.premium = premium
+                self.app_config = app_config(premium=server_limit)
+                async with Telegram() as sender:
+                    expected_limit = server_limit if premium else 1024
+                    self.assertEqual(sender.caption_limit, expected_limit)
+                    store = Store()
+                    candidate = replace(post('x' * (expected_limit + 1)), photos=(photo(),))
+                    with self.assertRaisesRegex(PostError, str(expected_limit)):
+                        await deliver([candidate], store, sender, 'release')
+                    self.assertEqual(store.saves, 0)
+                    self.assertEqual(store.saved['destinations'], {})
+                    with self.assertRaises(PostError):
+                        await sender.send(candidate, 42)
+                    with self.assertRaises(PostError):
+                        await sender.edit(candidate, 55)
+                    self.client.upload_file.assert_not_awaited()
+                    self.client.get_messages.assert_not_awaited()
 
     async def test_another_authors_message_is_not_edited(self):
         async with Telegram() as sender:
@@ -142,6 +191,17 @@ class PersonalAccountTests(unittest.IsolatedAsyncioTestCase):
             request = self.client.await_args.args[0]
             self.assertEqual(request.message, 'Updated link')
             self.assertIsNone(request.media)
+
+
+class CaptionLimitTests(unittest.TestCase):
+    def test_missing_or_invalid_premium_limits_keep_the_basic_cap(self):
+        for config in (None, types.help.AppConfig(hash=0, config=types.JsonObject(value=[])),
+                       app_config(premium=0), app_config(premium=-1), app_config(premium=2048.5),
+                       app_config(premium=float('nan')), app_config(premium=float('inf')),
+                       types.help.AppConfig(hash=0, config=types.JsonObject(value=[
+                           types.JsonObjectValue(key='caption_length_limit_premium', value=types.JsonString('4096'))]))):
+            with self.subTest(config=config):
+                self.assertEqual(caption_limit(config, True), 1024)
 
 
 if __name__ == '__main__':

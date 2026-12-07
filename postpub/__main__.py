@@ -66,8 +66,9 @@ async def publish(args, posts, previous, config):
 
 
 async def verify():
-    async with Telegram():
+    async with Telegram() as sender:
         print(json.dumps({'authorized': True, 'personal_account': True,
+                          'premium': sender.premium, 'caption_limit': sender.caption_limit,
                           'delivery_attempted': False}))
 
 

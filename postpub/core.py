@@ -145,9 +145,13 @@ def render(markdown: str, photos=None):
         raise PostError('The post body must not be empty.')
     if len(photos) > 10:
         raise PostError('A post can contain at most 10 photos.')
-    limit = 1024 if photos else 4096
-    if len(text.encode('utf-16-le')) // 2 > limit:
-        raise PostError(f'The rendered text exceeds the {limit} UTF-16-unit limit' + (' for photo captions.' if photos else '.'))
+    # Offline builds allow Premium captions. Live delivery checks the account's
+    # current server-provided limit before recording a delivery intent.
+    limit = 4096
+    length = len(text) if photos else len(text.encode('utf-16-le')) // 2
+    unit = 'character' if photos else 'UTF-16-unit'
+    if length > limit:
+        raise PostError(f'The rendered text exceeds the {limit} {unit} limit' + (' for photo captions.' if photos else '.'))
     return rendered, text, tuple(entities)
 
 

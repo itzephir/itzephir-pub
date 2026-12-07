@@ -146,13 +146,26 @@ class PhotoSourceTests(unittest.TestCase):
 
     def test_inline_images_corrupt_files_and_long_captions_are_rejected(self):
         for body in ('Текст ![x](../media/photo.png)', '> ![x](../media/photo.png)', '# ![x](../media/photo.png)',
-                     '![x](../media/photo.png)\n\n' + 'x' * 1025,
+                     '![x](../media/photo.png)\n\n' + 'x' * 4097,
                      '\n\n'.join(['![x](../media/photo.png)'] * 11)):
             with self.subTest(body=body[:40]), self.assertRaises(PostError):
                 parse_post('posts/photos.md', '---\nid: photos\nstatus: draft\n---\n' + body, self.root)
         (self.root / 'media/photo.png').write_bytes(b'not an image')
         with self.assertRaises(PostError):
             load_posts(self.root)
+
+
+    def test_premium_caption_limit_counts_rendered_unicode_characters(self):
+        for caption in ('x' * 1025, 'я' * 4096, '😀' * 4096):
+            with self.subTest(length=len(caption)):
+                source = self.source.replace('++Подпись++', '**' + caption + '**')
+                value = parse_post('posts/photos.md', source, self.root)
+                self.assertEqual(value.text, caption)
+                output = self.root / 'bundle'
+                build_bundle({value.id: value}, output, 'preview')
+                self.assertEqual((output / 'photos.txt').read_text(), caption + '\n')
+        with self.assertRaises(PostError):
+            parse_post('posts/photos.md', self.source.replace('++Подпись++', '😀' * 4097), self.root)
 
 
 if __name__ == '__main__':
