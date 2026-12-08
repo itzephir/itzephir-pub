@@ -18,7 +18,7 @@
           ]
         },
         "sdd-openspec": {
-          "status": "pending",
+          "status": "sent",
           "sha256": "c92e37c4dd9bcb322dd37fd17d08b1ebd46b7c496e4e043d834cabd799bb313c",
           "message_id": 6,
           "message_ids": [
