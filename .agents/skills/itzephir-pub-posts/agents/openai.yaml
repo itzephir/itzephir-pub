@@ -1,0 +1,4 @@
+interface:
+  display_name: "Посты itzephir-pub"
+  short_description: "Авторский текст, точечные правки и превью постов"
+  default_prompt: "Используй $itzephir-pub-posts, чтобы подготовить или отредактировать пост в itzephir-pub и показать превью."
