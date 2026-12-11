@@ -90,10 +90,12 @@
       "binding": "57038130dfa956e77e8772eaf38381f2c330f153d5b9bc6d23d4d6c2137d1a2a",
       "posts": {
         "vibe-coding-made-programming-fun": {
-          "status": "pending",
+          "status": "sent",
           "sha256": "91fa372755c5a0818f690676bb62647f72dd51a63a3b9d82ab2720ce77b75cd8",
-          "message_id": null,
-          "message_ids": [],
+          "message_id": 7,
+          "message_ids": [
+            7
+          ],
           "photo_count": 0,
           "random_id": 5079041221034846862,
           "random_ids": [
